@@ -1,4 +1,5 @@
 import type { Transaction } from "../api/transactions";
+import { isCardPaymentDiscountTransaction } from "./transactionBenefits.ts";
 
 // 서버(worker/d1/dashboard.js, worker/domain/installment.js)의 카드 청구 계산과 같은 규칙입니다.
 
@@ -97,8 +98,29 @@ export function buildCardBillBreakdown(
   const usage: CardBillUsageItem[] = [];
   const payments: CardBillPaymentItem[] = [];
 
+  // 청구할인은 함께 저장된 카드값 결제 이체와 같은 청구월에 반영합니다(서버 계산과 동일).
+  const paymentBillByGroup = new Map<string, string>();
+  for (const tx of transactions) {
+    if (tx.type === "이체" && tx.toAccountId === card.accountId && tx.groupId && !tx.reversalOf) {
+      paymentBillByGroup.set(
+        tx.groupId,
+        tx.billingOverride || tx.billingMonth || tx.date.slice(0, 7)
+      );
+    }
+  }
+
   for (const tx of transactions) {
     if (tx.reversalOf) continue;
+
+    if (isCardPaymentDiscountTransaction(tx) && tx.toAccountId === card.accountId) {
+      const bill =
+        (tx.groupId && paymentBillByGroup.get(tx.groupId)) ||
+        tx.billingOverride ||
+        tx.billingMonth ||
+        tx.date.slice(0, 7);
+      if (bill === month && tx.amount !== 0) payments.push({ transaction: tx, amount: tx.amount });
+      continue;
+    }
 
     if (tx.type === "지출" && tx.paymentMethodId === card.accountId) {
       const bill =

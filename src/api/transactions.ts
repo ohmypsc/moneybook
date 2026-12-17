@@ -113,6 +113,9 @@ export interface CreateTransactionInput {
 
   benefitAccrualEnabled?: boolean;
 
+  /** 카드값 결제 이체를 완납 처리할 때 함께 기록할 청구할인 금액(원) */
+  cardPaymentDiscountAmount?: number;
+
   requestId?: string;
 }
 

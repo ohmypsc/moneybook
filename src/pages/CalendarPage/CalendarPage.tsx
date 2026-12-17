@@ -38,7 +38,8 @@ import { markLedgerChanged, subscribeLedgerChanges } from "../../utils/ledgerEve
 import {
   getBenefitTransactionMeta,
   getBenefitTransactionTitle,
-  isBenefitTransaction
+  isBenefitTransaction,
+  isCardPaymentDiscountTransaction
 } from "../../utils/transactionBenefits";
 
 import { isSettlementTransaction } from "../../utils/settlement";
@@ -86,6 +87,8 @@ interface EditForm {
   fromAccountId: string;
   toAccountId: string;
   billingMonth: string;
+  /** 카드값 결제 이체의 청구할인(완납 처리) 금액. 빈 값 = 0원 */
+  cardDiscount: string;
   /** "1" = 일시불 */
   installmentMonths: string;
   description: string;
@@ -841,6 +844,17 @@ export default function CalendarPage({
     [transactions, editingId]
   );
 
+  function findCardPaymentDiscount(transaction: CalendarTransaction | null) {
+    if (!transaction?.groupId || isBenefitTransaction(transaction)) return null;
+    return (
+      transactions.find(
+        item => item.groupId === transaction.groupId && isCardPaymentDiscountTransaction(item)
+      ) || null
+    );
+  }
+
+  const editingCardDiscount = findCardPaymentDiscount(editingTransaction);
+
   const editCategories = useMemo(() => {
     if (!bootstrap || !editingTransaction) {
       return [];
@@ -1046,6 +1060,8 @@ export default function CalendarPage({
 
         billingMonth: transaction.billingMonth || "",
 
+        cardDiscount: String(findCardPaymentDiscount(transaction)?.amount || ""),
+
         installmentMonths: String(
           Number(transaction.installmentMonths) > 1 ? transaction.installmentMonths : 1
         ),
@@ -1174,6 +1190,11 @@ export default function CalendarPage({
       if (isCardPaymentEdit && !editForm.billingMonth) {
         return "대상 청구월을 선택해주세요.";
       }
+
+      const cardDiscount = Number(editForm.cardDiscount || 0);
+      if (isCardPaymentEdit && (!Number.isInteger(cardDiscount) || cardDiscount < 0)) {
+        return "청구할인은 0원 이상으로 입력해주세요.";
+      }
     }
 
     return null;
@@ -1279,6 +1300,12 @@ export default function CalendarPage({
 
       if (editForm.billingMonth !== currentBillingMonth) {
         input.billingMonth = editForm.billingMonth;
+      }
+
+      const currentCardDiscount = Number(editingCardDiscount?.amount || 0);
+      const nextCardDiscount = isCardPaymentEdit ? Number(editForm.cardDiscount || 0) : 0;
+      if (nextCardDiscount !== currentCardDiscount) {
+        input.cardPaymentDiscountAmount = nextCardDiscount;
       }
     }
 
@@ -2310,6 +2337,31 @@ export default function CalendarPage({
                                         updateEditField("billingMonth", event.target.value)
                                       }
                                     />
+                                  </label>
+                                )}
+
+                                {isCardPaymentEdit && (
+                                  <label className={styles.editField}>
+                                    <span>청구할인 (완납 처리)</span>
+
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      placeholder="0"
+                                      value={editForm.cardDiscount}
+                                      disabled={isSaving || Boolean(transaction.reversalOf)}
+                                      onChange={event =>
+                                        updateEditField(
+                                          "cardDiscount",
+                                          event.target.value.replace(/[^0-9]/g, "")
+                                        )
+                                      }
+                                    />
+
+                                    <small className={styles.editFieldHint}>
+                                      카드사가 깎아 줘서 덜 빠져나간 금액. 이 금액만큼 카드값이 완납
+                                      처리되고 월 수입에는 들어가지 않아요.
+                                    </small>
                                   </label>
                                 )}
                               </>

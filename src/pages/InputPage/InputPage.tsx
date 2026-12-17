@@ -425,6 +425,8 @@ export default function InputPage({
 
   const [tagsText, setTagsText] = useState(hasLaunchPreset ? "" : initialDraft?.tagsText || "");
   const [cardBillingInfo, setCardBillingInfo] = useState<CardBillingInfo | null>(null);
+  // 카드값을 남은 결제액보다 적게 냈을 때 차액을 청구할인으로 보고 완납 처리할지
+  const [cardSettleEnabled, setCardSettleEnabled] = useState(true);
 
   const [cardBillingLoading, setCardBillingLoading] = useState(false);
 
@@ -797,6 +799,17 @@ export default function InputPage({
   const cardTransferLabel =
     selectedCategory?.name === CARD_PREPAYMENT_CATEGORY ? "카드 선결제" : "카드값 결제";
 
+  // 카드값 결제(선결제 제외)에서 실제 출금액이 남은 결제액보다 적으면 그 차액
+  const cardPaymentShortfall =
+    isCardTransfer &&
+    selectedCategory?.name !== CARD_PREPAYMENT_CATEGORY &&
+    cardBillingInfo &&
+    !cardBillingLoading &&
+    Number(amount) > 0
+      ? Math.max(0, Math.round(cardBillingInfo.estimatedRemaining) - Math.round(Number(amount)))
+      : 0;
+  const cardPaymentDiscountAmount = cardSettleEnabled ? cardPaymentShortfall : 0;
+
   const allAccounts = useMemo(() => {
     const merged = new Map<string, Account>();
 
@@ -1082,6 +1095,7 @@ export default function InputPage({
     let cancelled = false;
     const requestKey = `${toAccountId}:${billingMonth}`;
     cardBillingRequestKeyRef.current = requestKey;
+    setCardSettleEnabled(true);
     cardAmountEditedRef.current = false;
     setCardBillingLoading(true);
     setCardBillingError("");
@@ -1204,7 +1218,8 @@ export default function InputPage({
       memo: (payload.memo || "").trim(),
       benefitRuleId: payload.benefitRuleId || undefined,
       benefitRewardUsedAmount: payload.benefitRewardUsedAmount || undefined,
-      benefitAccrualEnabled: payload.benefitAccrualEnabled
+      benefitAccrualEnabled: payload.benefitAccrualEnabled,
+      cardPaymentDiscountAmount: payload.cardPaymentDiscountAmount || undefined
     });
 
     requestMemory.current = {
@@ -1786,6 +1801,9 @@ export default function InputPage({
       memo: getEffectiveMemo(),
       tags,
       ...getBenefitPayloadFields(),
+      ...(mode === "transfer" && cardPaymentDiscountAmount > 0
+        ? { cardPaymentDiscountAmount }
+        : {}),
       requestId
     };
 
@@ -1944,7 +1962,10 @@ export default function InputPage({
 
       memo: getEffectiveMemo(),
 
-      ...getBenefitPayloadFields()
+      ...getBenefitPayloadFields(),
+
+      cardPaymentDiscountAmount:
+        mode === "transfer" && cardPaymentDiscountAmount > 0 ? cardPaymentDiscountAmount : undefined
     });
 
     let requestId: string;
@@ -2017,6 +2038,7 @@ export default function InputPage({
       setMemo("");
       setBenefitRewardUsedAmount("");
       cardAmountEditedRef.current = false;
+      setCardSettleEnabled(true);
       setCardBillingInfo(null);
       setCardBillingError("");
 
@@ -2674,6 +2696,36 @@ export default function InputPage({
                     자동 계산된 남은 카드값을 그대로 결제하거나 금액을 수정할 수 있습니다.
                   </p>
                 </label>
+
+                {cardPaymentShortfall > 0 && (
+                  <div className={styles.cardSettleBox}>
+                    <div className={styles.cardSettleHeader}>
+                      <span>남은 결제액보다 적어요</span>
+                      <strong>
+                        차액 <Money amount={cardPaymentShortfall} />
+                      </strong>
+                    </div>
+                    <label className={styles.cardSettleToggle}>
+                      <input
+                        type="checkbox"
+                        checked={cardSettleEnabled}
+                        disabled={submitting}
+                        onChange={event => {
+                          setCardSettleEnabled(event.target.checked);
+                          requestMemory.current = null;
+                          clearFeedback();
+                        }}
+                      />
+                      <span>
+                        <strong>청구할인으로 보고 완납 처리</strong>
+                        <small>차액은 카드 혜택으로 기록돼요. 월 수입에는 들어가지 않아요.</small>
+                      </span>
+                    </label>
+                    <p className={styles.cardSettleHint}>
+                      일부만 먼저 낸 거라면 체크를 끄세요. 차액이 카드값으로 남아요.
+                    </p>
+                  </div>
+                )}
 
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>

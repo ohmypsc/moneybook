@@ -6,6 +6,10 @@ import {
   monthOnly as mbD1MonthOnly,
   resolveBillingState as mbD1ResolveBillingState
 } from "../domain/date.js";
+import {
+  isBenefitTransaction as mbD1IsBenefitTransaction,
+  normalizeCardPaymentDiscountAmount
+} from "../domain/benefit.js";
 import { normalizeInstallmentMonths } from "../domain/installment.js";
 import {
   isSettlementEligibleCategory as mbD1IsSettlementEligibleCategory,
@@ -19,6 +23,10 @@ import {
   mbD1PrepareBenefit,
   mbD1SettlementIncomeCategory
 } from "./benefits.js";
+import {
+  mbD1CardPaymentDiscountStatements,
+  mbD1FindCardPaymentDiscount
+} from "./cardPaymentDiscount.js";
 import {
   MB_D1_HOUSEHOLD_ID,
   mbD1All,
@@ -294,9 +302,12 @@ export async function mbD1HandleTransactionMutation(path, body, session, env) {
       categorySource: "manual",
       tags: Array.isArray(body.tags) ? body.tags : []
     };
+    const discountInput = normalizeCardPaymentDiscountAmount(body.cardPaymentDiscountAmount);
+    if (discountInput.error) mbD1Fail("INVALID_CARD_PAYMENT_DISCOUNT", discountInput.error);
     const benefit = await mbD1PrepareBenefit(env, body, { strictRewardUsage: true });
     const needsBenefitGroup = Boolean(
-      benefit && (benefit.benefitAmount > 0 || benefit.rewardUsedAmount > 0)
+      (benefit && (benefit.benefitAmount > 0 || benefit.rewardUsedAmount > 0)) ||
+      discountInput.amount > 0
     );
     const benefitGroupId = needsBenefitGroup
       ? mbD1Text(body.groupId) || `BENEFIT_GROUP_${requestId}`
@@ -446,6 +457,21 @@ export async function mbD1HandleTransactionMutation(path, body, session, env) {
         }
       );
       statements.push(benefitInsert, benefitChange);
+    }
+
+    if (discountInput.amount > 0) {
+      statements.push(
+        ...(await mbD1CardPaymentDiscountStatements(env, {
+          model,
+          originalRequestId: requestId,
+          existing: null,
+          amount: discountInput.amount,
+          explicit: true,
+          actor,
+          session,
+          now
+        }))
+      );
     }
 
     if (benefit?.kind === "post_reward" && benefit.rewardUsedAmount > 0) {
@@ -750,9 +776,22 @@ export async function mbD1HandleTransactionMutation(path, body, session, env) {
           "이미 환불/정산이 연결된 원거래의 금액·계좌·유형은 직접 수정할 수 없습니다."
         );
     }
+    const discountInput = normalizeCardPaymentDiscountAmount(body.cardPaymentDiscountAmount);
+    if (discountInput.error) mbD1Fail("INVALID_CARD_PAYMENT_DISCOUNT", discountInput.error);
+    const canHoldDiscount = !current.reversalOf && !mbD1IsBenefitTransaction(current);
+    if (discountInput.provided && discountInput.amount > 0 && !canHoldDiscount) {
+      mbD1Fail(
+        "CARD_PAYMENT_DISCOUNT_NOT_ALLOWED",
+        "청구할인은 신용카드로 보내는 카드값 결제 이체에만 기록할 수 있습니다."
+      );
+    }
+    const existingDiscount = canHoldDiscount
+      ? await mbD1FindCardPaymentDiscount(env, current.groupId)
+      : null;
     let model = await mbD1BuildTransactionModel(env, body, current, false);
     const matchingBenefitRule = financialChange ? await mbD1MatchingBenefitRule(env, model) : null;
-    if (financialChange && matchingBenefitRule && !model.groupId) {
+    const needsDiscountGroup = discountInput.provided && discountInput.amount > 0;
+    if (((financialChange && matchingBenefitRule) || needsDiscountGroup) && !model.groupId) {
       model = {
         ...model,
         groupId: `BENEFIT_GROUP_${current.requestId || transactionId}`
@@ -827,8 +866,12 @@ export async function mbD1HandleTransactionMutation(path, body, session, env) {
         }
       }
     );
-    const linkedBenefitStatements = financialChange
-      ? await mbD1LinkedBenefitUpdateStatements(
+    // 청구할인은 혜택 규칙과 따로 관리하므로, 규칙이 없다는 이유로 지우지 않습니다.
+    const skipsRuleBenefit = Boolean(existingDiscount) && !matchingBenefitRule;
+    const linkedBenefitStatements = [];
+    if (financialChange && !skipsRuleBenefit) {
+      linkedBenefitStatements.push(
+        ...(await mbD1LinkedBenefitUpdateStatements(
           env,
           current,
           model,
@@ -836,8 +879,27 @@ export async function mbD1HandleTransactionMutation(path, body, session, env) {
           session,
           now,
           matchingBenefitRule
-        )
-      : [];
+        ))
+      );
+    }
+    if (canHoldDiscount && (discountInput.provided || (financialChange && existingDiscount))) {
+      linkedBenefitStatements.push(
+        ...(await mbD1CardPaymentDiscountStatements(env, {
+          model,
+          originalRequestId: current.requestId || transactionId,
+          existing: existingDiscount,
+          amount: discountInput.provided
+            ? discountInput.amount
+            : existingDiscount && !existingDiscount.deleted_at
+              ? mbD1Number(existingDiscount.amount)
+              : 0,
+          explicit: discountInput.provided,
+          actor,
+          session,
+          now
+        }))
+      );
+    }
     // 위의 버전 확인과 실제 저장 사이에 다른 기기가 먼저 저장했다면 batch 전체를 취소합니다.
     const concurrencyGuard = env.DB.prepare(
       `SELECT CASE
