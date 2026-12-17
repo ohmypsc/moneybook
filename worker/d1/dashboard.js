@@ -3,6 +3,7 @@ import {
   estimateBillingMonth as mbD1EstimateBilling,
   monthOnly as mbD1MonthOnly
 } from "../domain/date.js";
+import { isCardPaymentDiscountTransaction } from "../domain/benefit.js";
 import { categoryUsageCounts } from "../domain/categoryUsage.js";
 import { holdingCurrencies as mbD1HoldingCurrencies } from "../domain/investment.js";
 import { installmentAmountForMonth, installmentRemainingAfter } from "../domain/installment.js";
@@ -176,7 +177,26 @@ export async function mbD1BuildDashboard(env, monthValue = "") {
       let usage = 0;
       let payments = 0;
       let installmentRemaining = 0;
+      // 청구할인은 함께 저장된 카드값 결제 이체와 같은 청구월에 반영합니다.
+      const paymentBillByGroup = new Map();
       for (const tx of transactions) {
+        if (tx.type === "이체" && tx.toAccountId === card.accountId && tx.groupId) {
+          paymentBillByGroup.set(
+            tx.groupId,
+            tx.billingOverride || tx.billingMonth || tx.date.slice(0, 7)
+          );
+        }
+      }
+      for (const tx of transactions) {
+        if (isCardPaymentDiscountTransaction(tx) && tx.toAccountId === card.accountId) {
+          const bill =
+            (tx.groupId && paymentBillByGroup.get(tx.groupId)) ||
+            tx.billingOverride ||
+            tx.billingMonth ||
+            tx.date.slice(0, 7);
+          if (bill === month) payments += tx.amount;
+          continue;
+        }
         if (tx.type === "지출" && tx.paymentMethodId === card.accountId) {
           const bill =
             tx.billingOverride ||

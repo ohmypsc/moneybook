@@ -113,6 +113,9 @@ export interface UpdateTransactionInput {
   billingMonth?: string;
 
   installmentMonths?: number | null;
+
+  /** 카드값 결제 이체의 청구할인(완납 처리) 금액. 0이면 청구할인을 지웁니다. */
+  cardPaymentDiscountAmount?: number;
 }
 
 export interface UpdateTransactionResult {

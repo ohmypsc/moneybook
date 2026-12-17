@@ -1261,3 +1261,68 @@
   font-weight: var(--font-weight-bold);
   cursor: pointer;
 }
+
+/* 카드값을 남은 결제액보다 적게 냈을 때: 차액을 청구할인으로 완납 처리 */
+.cardSettleBox {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-tone-lavender-bg);
+  color: var(--color-tone-lavender-text);
+}
+
+.cardSettleHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-size-sm);
+}
+
+.cardSettleHeader strong {
+  font-size: 15px;
+  font-weight: var(--font-weight-heavy);
+}
+
+.cardSettleToggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.cardSettleToggle input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--color-tone-lavender-text);
+}
+
+.cardSettleToggle span {
+  display: grid;
+  gap: 3px;
+}
+
+.cardSettleToggle strong {
+  font-size: 14px;
+  font-weight: var(--font-weight-heavy);
+}
+
+.cardSettleToggle small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.cardSettleHint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
